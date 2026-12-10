@@ -136,9 +136,25 @@ export function bigClock(text) {
   return rows;
 }
 
-function center(text, width) {
-  const pad = Math.max(0, Math.floor((width - strWidth(text)) / 2));
-  return ' '.repeat(pad) + text;
+// 2x clock (5 rows, double width), derived from the 3-row font so the strokes stay joined.
+const DOWN = new Set([...'┏┓┃┣┫╻┳╋']);
+const RIGHT = new Set([...'┏┗┣━╺┳╋']);
+function scaleGlyph(g) {
+  const widen = (row) =>
+    [...row].map((c, i, all) => c + (i < all.length - 1 && RIGHT.has(c) ? '━' : ' ')).join('');
+  const fill = (row) => [...row].map((c) => (DOWN.has(c) ? '┃' : ' ') + ' ').join('');
+  return [widen(g[0]), fill(g[0]), widen(g[1]), fill(g[1]), widen(g[2])];
+}
+const BIG2 = Object.fromEntries(Object.entries(DIGITS).filter(([k]) => k !== ':').map(([k, g]) => [k, scaleGlyph(g)]));
+BIG2[':'] = ['   ', ' ╻ ', '   ', ' ╹ ', '   '];
+
+export function bigClock2(text) {
+  const rows = ['', '', '', '', ''];
+  for (const ch of text) {
+    const g = BIG2[ch] || BIG2[':'];
+    for (let r = 0; r < 5; r++) rows[r] += g[r];
+  }
+  return rows.map((r) => r.replace(/\s+$/, ''));
 }
 
 // ---------- helpers ----------
@@ -164,6 +180,13 @@ function bar(progress, width, style) {
   ];
 }
 
+/** Keep `focus` visible inside a window of `height` items. Returns [start, end). */
+function windowAround(count, height, focus) {
+  if (count <= height) return [0, count];
+  const start = Math.max(0, Math.min(count - height, focus - Math.floor(height / 2)));
+  return [start, start + height];
+}
+
 const PHASE_STYLE = { focus: 'red', short: 'green', long: 'cyan' };
 
 const STATUS_VIEW = {
@@ -174,85 +197,136 @@ const STATUS_VIEW = {
 };
 
 // ---------- panels ----------
-function pomoLines(v, inner) {
+// Each panel takes the space it may use (inner width / max lines) and returns
+// the richest variant that fits.
+
+/** POMO: 13 lines (2x clock) → 11 (big clock) → 6 → 3 → 1. */
+export function pomoLines(v, inner, maxH) {
   const t = v.timer;
   const ps = PHASE_STYLE[t.phase];
-  const lines = [];
-  lines.push([
-    [t.label, `bold ${ps}`],
-    [`  round ${t.round}/${t.longEvery}`, 'gray'],
-  ]);
-  lines.push([]);
   const clock = formatClock(t.remainingMs);
-  if (inner >= 19) {
-    for (const row of bigClock(clock)) lines.push([[center(row, inner), t.running ? `bold ${ps}` : ps]]);
-  } else {
-    lines.push([[center(clock, inner), `bold ${ps}`]]);
+  const clockStyle = t.running ? `bold ${ps}` : ps;
+  const header = [[t.label, `bold ${ps}`], [`  round ${t.round}/${t.longEvery}`, 'gray']];
+  const status = t.running
+    ? [['▶ running', 'green'], ['  space to pause', 'gray']]
+    : [['⏸ paused', 'yellow'], ['  space to start', 'gray']];
+  const stats = [
+    [['pomos done   ', 'gray'], [String(t.completedFocus), 'bold white']],
+    [['agent tools  ', 'gray'], [String(v.toolsThisPomo), 'bold cyan'], [' this focus', 'gray']],
+  ];
+  const statsLine = [
+    [`${t.completedFocus} pomo${t.completedFocus === 1 ? '' : 's'}`, 'white'],
+    [' · ', 'gray'],
+    [`${v.toolsThisPomo} tools`, 'cyan'],
+  ];
+  // pad every row by the same amount so the glyph strokes stay lined up
+  const clockRows = (rows) => {
+    const w = Math.max(...rows.map(strWidth));
+    const pad = ' '.repeat(Math.max(0, Math.floor((inner - w) / 2)));
+    return rows.map((r) => [[pad + r, clockStyle]]);
+  };
+
+  if (maxH >= 13 && inner >= 30) {
+    return [header, [], ...clockRows(bigClock2(clock)), [], bar(t.progress, inner, ps), status, [], ...stats];
   }
-  lines.push([]);
-  lines.push(bar(t.progress, inner, ps));
-  lines.push(
-    t.running
-      ? [['▶ running', 'green'], ['  space to pause', 'gray']]
-      : [['⏸ paused', 'yellow'], ['  space to start', 'gray']],
-  );
-  lines.push([]);
-  lines.push([['pomos done   ', 'gray'], [String(t.completedFocus), 'bold white']]);
-  lines.push([['agent tools  ', 'gray'], [String(v.toolsThisPomo), 'bold cyan'], [' this focus', 'gray']]);
-  return lines;
+  if (maxH >= 11 && inner >= 19) {
+    return [header, [], ...clockRows(bigClock(clock)), [], bar(t.progress, inner, ps), status, [], ...stats];
+  }
+  if (maxH >= 6 && inner >= 19) {
+    return [
+      header,
+      ...clockRows(bigClock(clock)),
+      bar(t.progress, inner, ps),
+      [t.running ? ['▶ ', 'green'] : ['⏸ ', 'yellow'], ...statsLine],
+    ];
+  }
+  const line = [
+    [t.label, `bold ${ps}`],
+    [` ${t.round}/${t.longEvery}  `, 'gray'],
+    [clock, `bold ${ps}`],
+    t.running ? [' ▶', 'green'] : [' ⏸', 'yellow'],
+    v.music?.playing ? [' ♪', 'magenta'] : ['', null],
+  ];
+  if (maxH >= 3) return [line, bar(t.progress, inner, ps), statsLine];
+  if (maxH === 2) return [line, bar(t.progress, inner, ps)];
+  return [line];
 }
 
-function lofiLines(v) {
+/** MUSIC: 3 lines (+message) → 2 → 1. */
+export function musicLines(v, maxH) {
   const m = v.music;
-  const lines = [];
   const name = m.track || { stream: 'lofi radio', local: 'local folder', spotify: 'Spotify' }[m.source];
-  lines.push([[m.source === 'spotify' ? '● ' : '♪ ', m.source === 'spotify' ? 'green' : 'magenta'], [name, m.playing ? 'bold white' : 'gray']]);
-  lines.push([
-    m.playing ? ['▶ playing', 'green'] : ['■ stopped', 'gray'],
-    [`  ${m.source}  vol ${m.volume}`, 'gray'],
-  ]);
-  lines.push([['auto: ', 'gray'], [v.musicMode, 'cyan']]);
-  if (m.message) lines.push([[m.message, 'yellow']]);
-  return lines;
+  const icon = m.source === 'spotify' ? ['● ', 'green'] : ['♪ ', 'magenta'];
+  const title = [icon, [name, m.playing ? 'bold white' : 'gray']];
+  const state = m.playing ? ['▶ playing', 'green'] : ['■ stopped', 'gray'];
+  const msg = m.message ? [[m.message, 'yellow']] : null;
+  if (maxH <= 0) return [];
+  if (maxH === 1) return [[icon, state, ['  ', null], [name, m.playing ? 'white' : 'gray']]];
+  if (maxH === 2) return [title, msg || [state, [`  ${m.source} · vol ${m.volume} · auto ${v.musicMode}`, 'gray']]];
+  const lines = [title, [state, [`  ${m.source}  vol ${m.volume}`, 'gray']], [['auto: ', 'gray'], [v.musicMode, 'cyan']]];
+  if (msg) lines.push(maxH >= 4 ? msg : (lines[2] = msg));
+  return lines.slice(0, Math.min(maxH, lines.length));
 }
 
-function sessionLines(v, inner) {
-  const lines = [];
-  if (v.sessions.length === 0) {
-    lines.push([[`no Claude Code activity in the last ${v.windowMin}m`, 'gray']]);
-    lines.push([['start an agent and it shows up here', 'gray']]);
-    return lines;
+function sessionDetail(v, s, st) {
+  const since = ago(v.now - s.lastActivityAt);
+  if (st === 'tool' && s.currentTool) {
+    return [
+      ['   ⚙ ', 'green'],
+      [s.currentTool.label, 'bold green'],
+      [s.currentTool.detail ? ` ${s.currentTool.detail}` : '', 'white'],
+      [`  ${ago(v.now - s.currentTool.startedAt)}`, 'gray'],
+    ];
   }
-  for (const s of v.sessions) {
-    const st = displayStatus(s, v.now);
+  if (st === 'thinking') return [['   … thinking', 'green'], [`  ${since}`, 'gray']];
+  if (st === 'waiting') {
+    const d = [['   waiting for you', 'yellow'], [`  ${ago(v.now - (s.waitingSince || s.lastActivityAt))}`, 'gray']];
+    if (s.subagentActiveAt && v.now - s.subagentActiveAt < 30_000) d.push(['  ↳ subagent busy', 'magenta']);
+    return d;
+  }
+  return [[`   idle ${since}`, 'gray']];
+}
+
+/** AGENTS: 2 lines per session, never cut in half; scrolls to keep the selection visible. */
+export function sessionLines(v, maxH) {
+  if (v.sessions.length === 0) {
+    return [
+      [[`no Claude Code activity in the last ${v.windowMin}m`, 'gray']],
+      [['start an agent and it shows up here', 'gray']],
+    ].slice(0, Math.max(1, maxH));
+  }
+  const n = v.sessions.length;
+  const selIdx = Math.max(0, v.sessions.findIndex((s) => s.id === v.selectedId));
+  const head = (s, st) => {
     const sv = STATUS_VIEW[st];
     const sel = s.id === v.selectedId;
-    const name = truncate(s.project || s.id.slice(0, 8), 18);
-    lines.push([
+    return [
       [sel ? '▸' : ' ', 'bold white'],
       [sv.icon + ' ', sv.style],
-      [name, sel ? 'bold white' : 'white'],
+      [truncate(s.project || s.id.slice(0, 8), 18), sel ? 'bold white' : 'white'],
       [s.title ? `  ${s.title}` : '', 'gray'],
-    ]);
-    let detail;
-    const since = ago(v.now - s.lastActivityAt);
-    if (st === 'tool' && s.currentTool) {
-      const run = ago(v.now - s.currentTool.startedAt);
-      detail = [
-        ['   ⚙ ', 'green'],
-        [s.currentTool.label, 'bold green'],
-        [s.currentTool.detail ? ` ${s.currentTool.detail}` : '', 'white'],
-        [`  ${run}`, 'gray'],
-      ];
-    } else if (st === 'thinking') {
-      detail = [['   … thinking', 'green'], [`  ${since}`, 'gray']];
-    } else if (st === 'waiting') {
-      detail = [['   waiting for you', 'yellow'], [`  ${ago(v.now - (s.waitingSince || s.lastActivityAt))}`, 'gray']];
-      if (s.subagentActiveAt && v.now - s.subagentActiveAt < 30_000) detail.push(['  ↳ subagent busy', 'magenta']);
+    ];
+  };
+  // Very short: one line per session (status icon + name + short state).
+  const oneLine = maxH < 4 && n * 2 > maxH;
+  const per = oneLine ? 1 : 2;
+  const fitAll = n * per <= maxH;
+  const slots = fitAll ? n : Math.max(1, Math.floor((maxH - 1) / per));
+  const [start, end] = windowAround(n, slots, selIdx);
+  const lines = [];
+  for (const s of v.sessions.slice(start, end)) {
+    const st = displayStatus(s, v.now);
+    if (oneLine) {
+      const tail = st === 'tool' && s.currentTool ? `  ⚙ ${s.currentTool.label}` : st === 'waiting' ? '  waiting' : '';
+      lines.push([...head(s, st).slice(0, 3), [tail, STATUS_VIEW[st].style]]);
     } else {
-      detail = [[`   idle ${since}`, 'gray']];
+      lines.push(head(s, st), sessionDetail(v, s, st));
     }
-    lines.push(detail);
+  }
+  if (!fitAll && lines.length < maxH) {
+    const above = start;
+    const below = n - end;
+    lines.push([[`  ${above ? `↑${above} ` : ''}${below ? `↓${below} ` : ''}more · ↑↓ to scroll`, 'gray']]);
   }
   return lines;
 }
@@ -265,125 +339,169 @@ const FEED_STYLE = {
   interrupt: ['⏹ ', 'yellow', 'yellow'],
 };
 
-function feedLines(v, height) {
+/** ACTIVITY: newest at the bottom; drops the time column when narrow. */
+export function feedLines(v, height, inner) {
   const s = v.sessions.find((x) => x.id === v.selectedId);
   if (!s) return [[['select a session with ↑ ↓', 'gray']]];
-  const entries = s.feed.slice(-height);
+  const entries = s.feed.slice(-Math.max(0, height));
   if (entries.length === 0) return [[['no activity yet', 'gray']]];
+  const showTime = inner >= 46;
   return entries.map((e) => {
-    const time = [hhmm(e.ts) + ' ', 'gray'];
+    const time = showTime ? [hhmm(e.ts) + ' ', 'gray'] : ['', null];
     const side = e.side ? ['↳ ', 'magenta'] : ['', null];
-    if (e.kind === 'tool') {
-      return [time, side, [(e.label + ' ').padEnd(7), 'cyan'], [e.text, 'white']];
-    }
+    if (e.kind === 'tool') return [time, side, [(e.label + ' ').padEnd(7), 'cyan'], [e.text, 'white']];
     const [icon, iconStyle, textStyle] = FEED_STYLE[e.kind] || ['  ', null, null];
     return [time, side, [icon, iconStyle], [e.text, textStyle]];
   });
 }
 
-function footer(v, cols) {
-  const keys = [
-    ['space', 'start/pause'],
-    ['s', 'skip'],
-    ['r', 'reset'],
-    ['m', 'music'],
-    ['n', 'next'],
-    ['o', 'source'],
-    ['+/-', 'vol'],
-    ['a', 'auto'],
-    ['c', 'settings'],
-    ['↑↓', 'session'],
-    ['q', 'quit'],
-  ];
-  if (v.settings) {
-    keys.splice(0, keys.length, ['↑↓', 'select'], ['←→', 'change'], ['space', 'start/pause'], ['esc/c', 'close'], ['q', 'quit']);
-  }
-  const segs = [[' ', null]];
-  keys.forEach(([k, d], i) => {
-    if (i) segs.push([' · ', 'gray']);
-    segs.push([k, 'bold white'], [' ' + d, 'gray']);
-  });
-  return renderSegs(segs, cols);
-}
-
-// ---------- settings ----------
-function settingsLines(v) {
+/** SETTINGS: scrolls around the selected field when short. */
+export function settingsLines(v, maxH) {
   const st = v.settings;
   const labelW = Math.max(...FIELDS.map((f) => strWidth(f.label))) + 2;
-  const lines = [];
-  FIELDS.forEach((f, i) => {
+  const fields = FIELDS.map((f, i) => {
     const sel = i === st.index;
-    const val = formatValue(f, st.values[f.key]);
-    lines.push([
+    return [
       [sel ? '▸ ' : '  ', 'bold white'],
       [f.label.padEnd(labelW), sel ? 'bold white' : 'white'],
       [sel ? '◂ ' : '  ', 'cyan'],
-      [val, sel ? 'bold cyan' : 'cyan'],
+      [formatValue(f, st.values[f.key]), sel ? 'bold cyan' : 'cyan'],
       [sel ? ' ▸' : '', 'cyan'],
-    ]);
+    ];
   });
-  lines.push([]);
-  lines.push([['↑↓ select · ←→ change · esc close', 'gray']]);
-  lines.push([['changes apply now and are saved', 'gray']]);
-  if (st.message) lines.push([[st.message, st.error ? 'red' : 'green']]);
+  const msg = st.message ? [[st.message, st.error ? 'red' : 'green']] : null;
+  const room = Math.max(1, maxH - (msg ? 1 : 0));
+  const [a, b] = windowAround(fields.length, room, st.index);
+  const lines = fields.slice(a, b);
+  const extras = [[], [['↑↓ select · ←→ change · esc close', 'gray']], [['changes apply now and are saved', 'gray']]];
+  for (const e of extras) if (lines.length < room) lines.push(e);
+  if (msg) lines.push(msg);
   return lines;
 }
 
+// Footer keys in priority order: the most useful survive on narrow screens.
+const FOOTER_KEYS = [
+  ['space', 'start/pause'],
+  ['c', 'settings'],
+  ['q', 'quit'],
+  ['m', 'music'],
+  ['s', 'skip'],
+  ['↑↓', 'session'],
+  ['r', 'reset'],
+  ['n', 'next'],
+  ['o', 'source'],
+  ['+/-', 'vol'],
+  ['a', 'auto'],
+];
+const SETTINGS_FOOTER = [['←→', 'change'], ['↑↓', 'select'], ['esc', 'close'], ['space', 'start/pause'], ['q', 'quit']];
+
+export function footer(v, cols) {
+  const keys = v.settings ? SETTINGS_FOOTER : FOOTER_KEYS;
+  const segs = [[' ', null]];
+  let used = 1;
+  for (const [k, d] of keys) {
+    const piece = (segs.length > 1 ? 3 : 0) + strWidth(k) + 1 + strWidth(d);
+    if (used + piece > cols) break;
+    if (segs.length > 1) segs.push([' · ', 'gray']);
+    segs.push([k, 'bold white'], [' ' + d, 'gray']);
+    used += piece;
+  }
+  return renderSegs(segs, cols);
+}
+
 // ---------- layout ----------
+function centerV(lines, h) {
+  const pad = Math.max(0, Math.floor((h - lines.length) / 2));
+  return [...Array.from({ length: pad }, () => []), ...lines];
+}
+
+function twoColumn(v, cols, bodyH, out) {
+  const leftW = Math.max(32, Math.min(56, Math.round(cols * 0.3)));
+  const rightW = cols - leftW;
+  const ps = PHASE_STYLE[v.timer.phase];
+
+  const ml = musicLines(v, bodyH >= 22 ? 4 : bodyH >= 14 ? 2 : 1);
+  const musicH = ml.length + 2;
+  const pomoH = bodyH - musicH;
+  const pl = pomoLines(v, leftW - 4, pomoH - 2);
+  const left = [...box('POMO', centerV(pl, pomoH - 2), leftW, pomoH, ps), ...box('MUSIC', ml, leftW, musicH, 'magenta')];
+
+  let right;
+  if (v.settings) {
+    right = box('SETTINGS', settingsLines(v, bodyH - 2), rightW, bodyH, 'cyan');
+  } else {
+    const maxAgents = Math.max(2, Math.floor(bodyH * 0.45) - 2);
+    const sl = sessionLines(v, maxAgents);
+    let agentsH = sl.length + 2;
+    let feedH = bodyH - agentsH;
+    if (feedH < 3) {
+      agentsH = bodyH;
+      feedH = 0;
+    }
+    right = [
+      ...box(`AGENTS (${v.sessions.length})`, sl, rightW, agentsH, 'blue'),
+      ...box('ACTIVITY', feedLines(v, feedH - 2, rightW - 4), rightW, feedH, 'gray'),
+    ];
+  }
+  for (let i = 0; i < bodyH; i++) out.push((left[i] ?? ' '.repeat(leftW)) + (right[i] ?? ' '.repeat(rightW)));
+}
+
+function stacked(v, cols, bodyH, out) {
+  const inner = cols - 4;
+  const ps = PHASE_STYLE[v.timer.phase];
+  const pomoMax = bodyH >= 40 ? 13 : bodyH >= 30 ? 11 : bodyH >= 22 ? 6 : bodyH >= 14 ? 3 : bodyH >= 9 ? 2 : 1;
+  const pl = pomoLines(v, inner, pomoMax);
+  const pomoH = Math.min(bodyH, pl.length + 2);
+  out.push(...box('POMO', pl, cols, pomoH, ps));
+
+  const musicMax = v.settings ? 0 : bodyH >= 30 ? 4 : bodyH >= 18 ? 2 : bodyH >= 9 ? 1 : 0;
+  const ml = musicLines(v, musicMax);
+  const musicH = ml.length ? Math.min(ml.length + 2, bodyH - pomoH) : 0;
+  out.push(...box('MUSIC', ml, cols, musicH, 'magenta'));
+
+  const rest = bodyH - pomoH - musicH;
+  if (rest < 3) return;
+  if (v.settings) {
+    out.push(...box('SETTINGS', settingsLines(v, rest - 2), cols, rest, 'cyan'));
+    return;
+  }
+  const maxAgents = rest >= 12 ? Math.max(2, Math.floor(rest * 0.5) - 2) : rest - 2;
+  const sl = sessionLines(v, maxAgents);
+  let agentsH = Math.min(rest, sl.length + 2);
+  let feedH = rest - agentsH;
+  if (feedH < 3) {
+    agentsH = rest;
+    feedH = 0;
+  }
+  out.push(
+    ...box(`AGENTS (${v.sessions.length})`, sl, cols, agentsH, 'blue'),
+    ...box('ACTIVITY', feedLines(v, feedH - 2, inner), cols, feedH, 'gray'),
+  );
+}
+
 /**
+ * render(view, cols, rows) -> string[] (exactly `rows` lines, each exactly `cols` wide)
  * view: { now, timer, music, musicMode, sessions, selectedId, toolsThisPomo, windowMin,
  *         settings?: { index, values, message, error } }
+ * Wide terminals get two columns; narrow ones stack panels. Every panel shrinks
+ * to a denser variant instead of disappearing.
  */
 export function render(v, cols, rows) {
-  cols = Math.max(20, cols);
-  rows = Math.max(8, rows);
+  cols = Math.max(1, cols);
+  rows = Math.max(1, rows);
+  if (cols < 20 || rows < 6) {
+    // too small for any layout: one status line + hint, never wider than the terminal
+    const t = v.timer;
+    const msg = [[`${formatClock(t.remainingMs)} ${t.running ? '▶' : '⏸'}`, `bold ${PHASE_STYLE[t.phase]}`]];
+    const lines = [renderSegs(msg, cols)];
+    if (rows > 1) lines.push(renderSegs([['enlarge terminal', 'gray']], cols));
+    while (lines.length < rows) lines.push(' '.repeat(cols));
+    return lines.slice(0, rows);
+  }
   const bodyH = rows - 1;
   const out = [];
-  const ps = PHASE_STYLE[v.timer.phase];
-  const agentsTitle = `AGENTS (${v.sessions.length})`;
-
-  if (cols >= 90) {
-    const leftW = 32;
-    const rightW = cols - leftW;
-    const lofiH = Math.min(6, Math.max(0, bodyH - 13));
-    const pomoH = bodyH - lofiH;
-    const left = [
-      ...box('POMO', pomoLines(v, leftW - 4), leftW, pomoH, ps),
-      ...box('MUSIC', lofiLines(v), leftW, lofiH, 'magenta'),
-    ];
-    let right;
-    if (v.settings) {
-      right = box('SETTINGS', settingsLines(v), rightW, bodyH, 'cyan');
-    } else {
-      const sl = sessionLines(v, rightW - 4);
-      const agentsH = Math.min(sl.length + 2, Math.max(4, Math.floor(bodyH * 0.45)));
-      const feedH = bodyH - agentsH;
-      right = [
-        ...box(agentsTitle, sl, rightW, agentsH, 'blue'),
-        ...box('ACTIVITY', feedLines(v, feedH - 2), rightW, feedH, 'gray'),
-      ];
-    }
-    for (let i = 0; i < bodyH; i++) out.push((left[i] ?? ' '.repeat(leftW)) + (right[i] ?? ' '.repeat(rightW)));
-  } else {
-    // narrow: stack vertically
-    const pl = pomoLines(v, cols - 4);
-    const pomoH = Math.min(pl.length + 2, bodyH);
-    const ll = v.settings ? [] : lofiLines(v); // make room for settings on small screens
-    const lofiH = v.settings ? 0 : Math.min(ll.length + 2, Math.max(0, bodyH - pomoH));
-    const rest = bodyH - pomoH - lofiH;
-    out.push(...box('POMO', pl, cols, pomoH, ps), ...box('MUSIC', ll, cols, lofiH, 'magenta'));
-    if (v.settings) {
-      out.push(...box('SETTINGS', settingsLines(v), cols, rest, 'cyan'));
-    } else {
-      const sl = sessionLines(v, cols - 4);
-      const agentsH = Math.min(sl.length + 2, Math.max(0, Math.floor(rest * 0.5)));
-      const feedH = rest - agentsH;
-      out.push(
-        ...box(agentsTitle, sl, cols, agentsH, 'blue'),
-        ...box('ACTIVITY', feedLines(v, feedH - 2), cols, feedH, 'gray'),
-      );
-    }
-  }
+  if (cols >= 84 && bodyH >= 8) twoColumn(v, cols, bodyH, out);
+  else stacked(v, cols, bodyH, out);
   while (out.length < bodyH) out.push(' '.repeat(cols));
   out.length = bodyH;
   out.push(footer(v, cols));

@@ -30,6 +30,7 @@ A terminal pomodoro timer that shows what your **Claude Code** agents are doing 
 - **Agent watch**: lists every Claude Code session active in the last 30 minutes. Each one shows its live status (running a tool, thinking, or waiting for you), the current tool, and an activity feed. Subagent activity is marked `↳`. It reads the transcripts Claude Code already writes to `~/.claude/projects`, so there are no hooks to set up.
 - **Agent notifications**: alerts you when an agent finishes its turn and needs you. By default this only happens during breaks, so it won't pull you out of focus.
 - **Music**: streams lofi radio, shuffles a local folder, or **drives your Spotify app** (macOS). Music can follow the timer automatically: play during focus only, play whenever the timer runs, or manual only.
+- **Responsive**: fits any terminal size. Wide screens get two columns and a 2× clock; narrow ones stack the panels. Each panel shrinks to a smaller version (big clock → compact → single line) instead of disappearing, the agent list scrolls to keep your selection visible, and the key hints show the most important keys first.
 - No dependencies. Plain Node.js and ANSI escape codes. Handles wide (CJK) and Thai text.
 
 ## Requirements
