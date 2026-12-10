@@ -8,6 +8,7 @@ import { toolsSince } from '../src/transcript.mjs';
 import { createPlayer, expandHome } from '../src/music.mjs';
 import { createNotifier } from '../src/notify.mjs';
 import { render } from '../src/ui.mjs';
+import { splitKeys } from '../src/keys.mjs';
 
 let cfg;
 try {
@@ -179,16 +180,16 @@ const KEYS = {
   },
   '\x1b[A': () => moveSelection(-1),
   k: () => moveSelection(-1),
+  '\x1bOA': () => moveSelection(-1),
   '\x1b[B': () => moveSelection(1),
+  '\x1bOB': () => moveSelection(1),
   j: () => moveSelection(1),
   q: () => quit(0),
   '\x03': () => quit(0), // ctrl-c
 };
 
 process.stdin.on('data', (data) => {
-  // a chunk may hold several keys (fast typing / paste); split escape sequences out
-  const keys = data.match(/\x1b\[[A-D]|\x1b.|[\s\S]/g) || [];
-  for (const k of keys) KEYS[k]?.();
+  for (const k of splitKeys(data)) KEYS[k]?.();
   draw();
 });
 
