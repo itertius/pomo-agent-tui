@@ -246,7 +246,8 @@ function sessionLines(v, inner) {
     } else if (st === 'thinking') {
       detail = [['   … thinking', 'green'], [`  ${since}`, 'gray']];
     } else if (st === 'waiting') {
-      detail = [['   waiting for you', 'yellow'], [`  ${since}`, 'gray']];
+      detail = [['   waiting for you', 'yellow'], [`  ${ago(v.now - (s.waitingSince || s.lastActivityAt))}`, 'gray']];
+      if (s.subagentActiveAt && v.now - s.subagentActiveAt < 30_000) detail.push(['  ↳ subagent busy', 'magenta']);
     } else {
       detail = [[`   idle ${since}`, 'gray']];
     }

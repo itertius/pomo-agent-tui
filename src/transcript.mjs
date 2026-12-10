@@ -152,6 +152,8 @@ export function createSession(id, file) {
     lastActivityAt: 0,
     toolCount: 0,
     toolTimes: [],
+    subagentActiveAt: 0, // last background subagent activity while waiting
+    waitingSince: 0, // when the main agent last handed control back to the user
     feed: [],
   };
 }
@@ -178,6 +180,21 @@ export function applyEvent(s, e) {
 
   s.lastActivityAt = Math.max(s.lastActivityAt, ts);
 
+  // A background subagent can keep working after the main agent ended its turn.
+  // The main agent is still waiting for the user, so keep that status and only
+  // record the subagent activity.
+  if (e.sidechain && s.status === 'waiting') {
+    s.subagentActiveAt = ts;
+    if (e.kind === 'tool') {
+      s.toolCount += 1;
+      s.toolTimes.push(ts);
+      feedPush(s, { ts, kind: 'tool', side: true, label: e.label, text: e.detail });
+    } else if (e.kind === 'text') {
+      feedPush(s, { ts, kind: 'text', side: true, text: e.text });
+    }
+    return s;
+  }
+
   switch (e.kind) {
     case 'prompt':
       if (!e.sidechain) {
@@ -189,6 +206,7 @@ export function applyEvent(s, e) {
       break;
     case 'interrupt':
       s.status = 'waiting';
+      s.waitingSince = ts;
       s.pending.clear();
       s.currentTool = null;
       feedPush(s, { ts, kind: 'interrupt', side: e.sidechain, text: 'interrupted' });
@@ -224,6 +242,7 @@ export function applyEvent(s, e) {
     case 'turnDone':
       if (!e.sidechain) {
         s.status = 'waiting';
+        s.waitingSince = ts;
         s.pending.clear();
         s.currentTool = null;
         const secs = e.durationMs ? ` (${Math.round(e.durationMs / 1000)}s)` : '';

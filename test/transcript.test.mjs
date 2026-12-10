@@ -97,6 +97,21 @@ test('sidechain tools are tagged and counted', () => {
   assert.equal(s.toolCount, 1);
 });
 
+test('background subagent after turn end keeps session waiting', () => {
+  const s = run([L.prompt, L.done]);
+  const waitedAt = s.waitingSince;
+  const late = JSON.stringify({
+    type: 'assistant', isSidechain: true, timestamp: T(9),
+    message: { content: [{ type: 'tool_use', id: 'tu9', name: 'Grep', input: { pattern: 'x' } }] },
+  });
+  for (const e of parseLine(late)) applyEvent(s, e);
+  assert.equal(s.status, 'waiting');
+  assert.equal(s.waitingSince, waitedAt);
+  assert.equal(s.subagentActiveAt, Date.parse(T(9)));
+  assert.equal(s.toolCount, 1);
+  assert.equal(s.feed.at(-1).side, true);
+});
+
 test('summarizeTool variants', () => {
   assert.deepEqual(summarizeTool('Edit', { file_path: '/a/b/c.ts' }), { label: 'Edit', detail: 'c.ts' });
   assert.deepEqual(summarizeTool('Bash', { command: 'ls', description: 'List files' }), {
