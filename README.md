@@ -111,6 +111,18 @@ Claude Code appends every session to `~/.claude/projects/<project>/<session>.jso
 
 Everything stays on your machine. Transcripts are only read, never modified or sent anywhere.
 
+## Troubleshooting
+
+**No desktop notification on macOS.** pomo-agent sends notifications with `osascript`, and macOS shows them as coming from **Script Editor**. If you hear the bell but see no banner:
+
+1. Open **System Settings → Notifications → Script Editor** and turn on **Allow notifications** (choose *Banners* or *Alerts*).
+2. Make sure a Focus mode (Do Not Disturb) isn't hiding them.
+3. Test it: `osascript -e 'display notification "test" with title "pomo-agent"'`
+
+If Script Editor isn't in the list yet, run the test command once and it will appear.
+
+**No music.** Install ffmpeg (`brew install ffmpeg`). If the stream says `reconnecting`, the station may be down: set another one with `--stream <url>`, or press `o` to use your local folder.
+
 ## Development
 
 ```sh
