@@ -85,6 +85,17 @@ export function createTimer(cfg, now = Date.now()) {
     skip(t = Date.now()) {
       advance(t);
     },
+    /**
+     * Call after changing cfg durations. `oldTotalMs` is the current phase length
+     * before the change. Time already spent in the phase is kept, so shortening
+     * focus from 25 to 20 min after 15 min leaves 5 min.
+     */
+    retime(oldTotalMs, t = Date.now()) {
+      timer.tick(t);
+      const elapsed = Math.max(0, oldTotalMs - s.remainingMs);
+      s.remainingMs = phaseDurationMs(cfg, s.phase) - elapsed;
+      timer.tick(t); // ends the phase now if it is already over
+    },
     state() {
       const total = phaseDurationMs(cfg, s.phase);
       return {

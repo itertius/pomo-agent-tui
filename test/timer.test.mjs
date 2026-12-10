@@ -94,3 +94,37 @@ test('formatClock', () => {
   assert.equal(formatClock(500), '00:01');
   assert.equal(formatClock(0), '00:00');
 });
+
+test('retime keeps elapsed time when durations change', () => {
+  const c = { ...cfg };
+  const t = createTimer(c, 0);
+  t.start(0);
+  t.tick(15 * MIN);
+  const old = t.state().totalMs;
+  c.focusMin = 20;
+  t.retime(old, 15 * MIN);
+  assert.equal(t.state().remainingMs, 5 * MIN);
+  assert.equal(t.state().totalMs, 20 * MIN);
+});
+
+test('retime on a fresh paused phase uses the full new length', () => {
+  const c = { ...cfg };
+  const t = createTimer(c, 0);
+  const old = t.state().totalMs;
+  c.focusMin = 50;
+  t.retime(old, 0);
+  assert.equal(t.state().remainingMs, 50 * MIN);
+});
+
+test('retime shorter than elapsed ends the running phase', () => {
+  const c = { ...cfg };
+  const t = createTimer(c, 0);
+  const ends = [];
+  t.onPhaseEnd((e) => ends.push(e.to));
+  t.start(0);
+  t.tick(10 * MIN);
+  const old = t.state().totalMs;
+  c.focusMin = 5;
+  t.retime(old, 10 * MIN);
+  assert.deepEqual(ends, ['short']);
+});

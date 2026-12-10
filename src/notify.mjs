@@ -14,8 +14,10 @@ export function notificationScript(title, body, sound) {
 }
 
 export function createNotifier({ enabled = true, sound = 'Glass', write = (s) => process.stdout.write(s) } = {}) {
+  // `enabled` may be a function so the setting can change while running
+  const isOn = typeof enabled === 'function' ? enabled : () => enabled;
   return function notify(title, body = '') {
-    if (!enabled) return;
+    if (!isOn()) return;
     try {
       write('\x07');
     } catch {}

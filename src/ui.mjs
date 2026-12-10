@@ -3,6 +3,7 @@
 
 import { formatClock } from './timer.mjs';
 import { displayStatus } from './transcript.mjs';
+import { FIELDS, formatValue } from './settings.mjs';
 
 // ---------- styles ----------
 const ESC = '\x1b[';
@@ -290,9 +291,13 @@ function footer(v, cols) {
     ['o', 'source'],
     ['+/-', 'vol'],
     ['a', 'auto'],
+    ['c', 'settings'],
     ['↑↓', 'session'],
     ['q', 'quit'],
   ];
+  if (v.settings) {
+    keys.splice(0, keys.length, ['↑↓', 'select'], ['←→', 'change'], ['space', 'start/pause'], ['esc/c', 'close'], ['q', 'quit']);
+  }
   const segs = [[' ', null]];
   keys.forEach(([k, d], i) => {
     if (i) segs.push([' · ', 'gray']);
@@ -301,9 +306,33 @@ function footer(v, cols) {
   return renderSegs(segs, cols);
 }
 
+// ---------- settings ----------
+function settingsLines(v) {
+  const st = v.settings;
+  const labelW = Math.max(...FIELDS.map((f) => strWidth(f.label))) + 2;
+  const lines = [];
+  FIELDS.forEach((f, i) => {
+    const sel = i === st.index;
+    const val = formatValue(f, st.values[f.key]);
+    lines.push([
+      [sel ? '▸ ' : '  ', 'bold white'],
+      [f.label.padEnd(labelW), sel ? 'bold white' : 'white'],
+      [sel ? '◂ ' : '  ', 'cyan'],
+      [val, sel ? 'bold cyan' : 'cyan'],
+      [sel ? ' ▸' : '', 'cyan'],
+    ]);
+  });
+  lines.push([]);
+  lines.push([['↑↓ select · ←→ change · esc close', 'gray']]);
+  lines.push([['changes apply now and are saved', 'gray']]);
+  if (st.message) lines.push([[st.message, st.error ? 'red' : 'green']]);
+  return lines;
+}
+
 // ---------- layout ----------
 /**
- * view: { now, timer, music, musicMode, sessions, selectedId, toolsThisPomo, windowMin }
+ * view: { now, timer, music, musicMode, sessions, selectedId, toolsThisPomo, windowMin,
+ *         settings?: { index, values, message, error } }
  */
 export function render(v, cols, rows) {
   cols = Math.max(20, cols);
@@ -322,30 +351,38 @@ export function render(v, cols, rows) {
       ...box('POMO', pomoLines(v, leftW - 4), leftW, pomoH, ps),
       ...box('MUSIC', lofiLines(v), leftW, lofiH, 'magenta'),
     ];
-    const sl = sessionLines(v, rightW - 4);
-    const agentsH = Math.min(sl.length + 2, Math.max(4, Math.floor(bodyH * 0.45)));
-    const feedH = bodyH - agentsH;
-    const right = [
-      ...box(agentsTitle, sl, rightW, agentsH, 'blue'),
-      ...box('ACTIVITY', feedLines(v, feedH - 2), rightW, feedH, 'gray'),
-    ];
+    let right;
+    if (v.settings) {
+      right = box('SETTINGS', settingsLines(v), rightW, bodyH, 'cyan');
+    } else {
+      const sl = sessionLines(v, rightW - 4);
+      const agentsH = Math.min(sl.length + 2, Math.max(4, Math.floor(bodyH * 0.45)));
+      const feedH = bodyH - agentsH;
+      right = [
+        ...box(agentsTitle, sl, rightW, agentsH, 'blue'),
+        ...box('ACTIVITY', feedLines(v, feedH - 2), rightW, feedH, 'gray'),
+      ];
+    }
     for (let i = 0; i < bodyH; i++) out.push((left[i] ?? ' '.repeat(leftW)) + (right[i] ?? ' '.repeat(rightW)));
   } else {
     // narrow: stack vertically
     const pl = pomoLines(v, cols - 4);
     const pomoH = Math.min(pl.length + 2, bodyH);
-    const ll = lofiLines(v);
-    const lofiH = Math.min(ll.length + 2, Math.max(0, bodyH - pomoH));
+    const ll = v.settings ? [] : lofiLines(v); // make room for settings on small screens
+    const lofiH = v.settings ? 0 : Math.min(ll.length + 2, Math.max(0, bodyH - pomoH));
     const rest = bodyH - pomoH - lofiH;
-    const sl = sessionLines(v, cols - 4);
-    const agentsH = Math.min(sl.length + 2, Math.max(0, Math.floor(rest * 0.5)));
-    const feedH = rest - agentsH;
-    out.push(
-      ...box('POMO', pl, cols, pomoH, ps),
-      ...box('MUSIC', ll, cols, lofiH, 'magenta'),
-      ...box(agentsTitle, sl, cols, agentsH, 'blue'),
-      ...box('ACTIVITY', feedLines(v, feedH - 2), cols, feedH, 'gray'),
-    );
+    out.push(...box('POMO', pl, cols, pomoH, ps), ...box('MUSIC', ll, cols, lofiH, 'magenta'));
+    if (v.settings) {
+      out.push(...box('SETTINGS', settingsLines(v), cols, rest, 'cyan'));
+    } else {
+      const sl = sessionLines(v, cols - 4);
+      const agentsH = Math.min(sl.length + 2, Math.max(0, Math.floor(rest * 0.5)));
+      const feedH = rest - agentsH;
+      out.push(
+        ...box(agentsTitle, sl, cols, agentsH, 'blue'),
+        ...box('ACTIVITY', feedLines(v, feedH - 2), cols, feedH, 'gray'),
+      );
+    }
   }
   while (out.length < bodyH) out.push(' '.repeat(cols));
   out.length = bodyH;

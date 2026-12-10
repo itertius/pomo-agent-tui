@@ -60,8 +60,34 @@ npm link             # optional: install the `pomo-agent` command globally
 | `o` | switch music source: stream → local folder → Spotify |
 | `+` / `-` | volume |
 | `a` | cycle auto-music mode: focus-only → always → manual |
+| `c` | open settings (focus/break minutes, rounds, music, alerts) |
 | `↑` `↓` / `k` `j` | select agent session |
 | `q` / `ctrl-c` | quit |
+
+## Settings in the app
+
+Press `c` to open the settings panel:
+
+```
+┌─ SETTINGS ─────────────────────────────────┐
+│ ▸ Focus             ◂ 25 min ▸             │
+│   Short break         5 min                │
+│   Long break          15 min               │
+│   Long break every    4 rounds             │
+│   Auto-start next     off                  │
+│   Music source        stream               │
+│   Auto music          focus-only           │
+│   Agent alerts        break                │
+│   Notifications       on                   │
+│                                            │
+│ saved: Focus 25 min                        │
+└────────────────────────────────────────────┘
+```
+
+- `↑` `↓` (or `j` `k`) pick a setting, `←` `→` (or `h` `l`, `-` `+`, `enter`) change it. `esc` or `c` closes.
+- Minutes step by 1 below 5 and by 5 above that.
+- Changes apply immediately. Changing the focus length mid-run keeps the time you've already spent: shortening 25 → 20 after 15 minutes leaves 5.
+- Each change is saved to the config file right away. Only the settings you change get saved, so one-off flags (like the short timings in a test run) don't become your defaults.
 
 ## Options
 

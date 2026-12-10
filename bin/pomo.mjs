@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // pomo-agent: pomodoro timer + live Claude Code agent activity + lofi music.
 
-import { loadConfig, HELP, MUSIC_MODES } from '../src/config.mjs';
+import { loadConfig, HELP, MUSIC_MODES, CONFIG_PATH } from '../src/config.mjs';
+import { FIELDS, stepValue, formatValue, saveConfig } from '../src/settings.mjs';
 import { createTimer } from '../src/timer.mjs';
 import { createWatcher, DEFAULT_ROOT } from '../src/agents.mjs';
 import { toolsSince } from '../src/transcript.mjs';
@@ -29,10 +30,10 @@ if (!process.stdin.isTTY || !process.stdout.isTTY) {
 }
 
 const out = process.stdout;
-const notify = createNotifier({ enabled: cfg.notify });
+const notify = createNotifier({ enabled: () => cfg.notify });
 const timer = createTimer(cfg);
 const player = createPlayer(cfg);
-let musicMode = cfg.musicMode;
+let settings = null; // { index, message, error } while the settings panel is open
 let selectedId = null;
 let lastFocusTools = 0; // shown during breaks: tools used in the previous focus
 let focusStartedAt = null;
@@ -63,12 +64,12 @@ timer.onPhaseEnd(({ from, to }) => {
 // ---------- music automation ----------
 let lastDesired = null;
 function syncMusic() {
-  if (musicMode === 'manual') {
+  if (cfg.musicMode === 'manual') {
     lastDesired = null;
     return;
   }
   const t = timer.state();
-  const desired = musicMode === 'always' ? t.running : t.running && t.phase === 'focus';
+  const desired = cfg.musicMode === 'always' ? t.running : t.running && t.phase === 'focus';
   if (desired === lastDesired) return; // only act on transitions so manual 'm' sticks
   lastDesired = desired;
   if (desired) player.play();
@@ -93,11 +94,12 @@ function view() {
     now,
     timer: t,
     music: player.state(),
-    musicMode,
+    musicMode: cfg.musicMode,
     sessions,
     selectedId,
     toolsThisPomo: t.phase === 'focus' ? countTools() : lastFocusTools,
     windowMin: cfg.activeWindowMin,
+    settings: settings && { ...settings, values: cfg },
   };
 }
 
@@ -169,12 +171,15 @@ const KEYS = {
   },
   m: () => player.toggle(),
   n: () => player.next(),
-  o: () => player.switchSource(),
+  o: () => {
+    player.switchSource();
+    cfg.musicSource = player.state().source;
+  },
   '+': () => player.nudgeVolume(10),
   '=': () => player.nudgeVolume(10),
   '-': () => player.nudgeVolume(-10),
   a: () => {
-    musicMode = MUSIC_MODES[(MUSIC_MODES.indexOf(musicMode) + 1) % MUSIC_MODES.length];
+    cfg.musicMode = MUSIC_MODES[(MUSIC_MODES.indexOf(cfg.musicMode) + 1) % MUSIC_MODES.length];
     lastDesired = null;
     syncMusic();
   },
@@ -184,12 +189,70 @@ const KEYS = {
   '\x1b[B': () => moveSelection(1),
   '\x1bOB': () => moveSelection(1),
   j: () => moveSelection(1),
+  c: () => {
+    settings = { index: 0, message: '', error: false };
+  },
   q: () => quit(0),
   '\x03': () => quit(0), // ctrl-c
 };
 
+// ---------- settings panel ----------
+const DURATION_KEYS = new Set(['focusMin', 'shortMin', 'longMin']);
+
+function applySetting(field, value) {
+  const oldTotal = timer.state().totalMs;
+  cfg[field.key] = value;
+  if (DURATION_KEYS.has(field.key)) timer.retime(oldTotal);
+  if (field.key === 'musicSource') player.switchSource(value);
+  if (field.key === 'musicMode') {
+    lastDesired = null;
+    syncMusic();
+  }
+  try {
+    saveConfig(CONFIG_PATH, { [field.key]: value });
+    settings.message = `saved: ${field.label} ${formatValue(field, value)}`;
+    settings.error = false;
+  } catch (err) {
+    settings.message = err.message;
+    settings.error = true;
+  }
+}
+
+function changeSetting(dir) {
+  const field = FIELDS[settings.index];
+  applySetting(field, stepValue(field, cfg[field.key], dir));
+}
+
+function moveSetting(dir) {
+  settings.index = (settings.index + dir + FIELDS.length) % FIELDS.length;
+}
+
+const SETTINGS_KEYS = {
+  '\x1b[A': () => moveSetting(-1),
+  '\x1bOA': () => moveSetting(-1),
+  k: () => moveSetting(-1),
+  '\x1b[B': () => moveSetting(1),
+  '\x1bOB': () => moveSetting(1),
+  j: () => moveSetting(1),
+  '\x1b[C': () => changeSetting(1),
+  '\x1bOC': () => changeSetting(1),
+  l: () => changeSetting(1),
+  '+': () => changeSetting(1),
+  '=': () => changeSetting(1),
+  '\r': () => changeSetting(1),
+  '\x1b[D': () => changeSetting(-1),
+  '\x1bOD': () => changeSetting(-1),
+  h: () => changeSetting(-1),
+  '-': () => changeSetting(-1),
+  '\x1b': () => (settings = null),
+  c: () => (settings = null),
+  ' ': KEYS[' '],
+  q: KEYS.q,
+  '\x03': KEYS['\x03'],
+};
+
 process.stdin.on('data', (data) => {
-  for (const k of splitKeys(data)) KEYS[k]?.();
+  for (const k of splitKeys(data)) (settings ? SETTINGS_KEYS : KEYS)[k]?.();
   draw();
 });
 

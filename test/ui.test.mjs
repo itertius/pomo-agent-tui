@@ -79,3 +79,20 @@ test('ago formatting', () => {
   assert.equal(ago(5 * 60_000), '5m');
   assert.equal(ago(125 * 60_000), '2h05');
 });
+
+test('settings panel replaces agents and fits every size', async () => {
+  const { DEFAULTS } = await import('../src/config.mjs');
+  const settings = { index: 1, values: { ...DEFAULTS }, message: 'saved: Short break 5 min', error: false };
+  for (const [cols, rows] of [[60, 30], [100, 30], [140, 40], [40, 12]]) {
+    const lines = render(view({ settings }), cols, rows);
+    assert.equal(lines.length, rows);
+    lines.forEach((l, i) => assert.equal(strWidth(stripAnsi(l)), cols, `${cols}x${rows} line ${i}`));
+  }
+  const text = render(view({ settings }), 120, 30).map(stripAnsi).join('\n');
+  assert.match(text, /SETTINGS/);
+  assert.match(text, /▸ Short break\s+◂ 5 min ▸/);
+  assert.match(text, /Focus\s+25 min/);
+  assert.match(text, /Music source\s+stream/);
+  assert.match(text, /saved: Short break 5 min/);
+  assert.doesNotMatch(text, /AGENTS/);
+});
