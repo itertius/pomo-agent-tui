@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { normalizeSpotifyUri } from './spotify.mjs';
 
 export const CONFIG_PATH = path.join(
   process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'),
@@ -17,9 +18,10 @@ export const DEFAULTS = Object.freeze({
   longEvery: 4,
   autoStart: false,
   activeWindowMin: 30,
-  musicSource: 'stream', // stream | local
+  musicSource: 'stream', // stream | local | spotify
   streamUrl: 'https://play.streamafrica.net/lofiradio',
   musicDir: '~/Music/lofi',
+  spotifyUri: 'spotify:playlist:37i9dQZF1DWWQRwui0ExPn', // Spotify "lofi beats"; '' = resume what Spotify had
   musicMode: 'focus-only', // focus-only | always | manual
   volume: 60,
   notify: true,
@@ -42,6 +44,8 @@ Usage: pomo-agent [options]
   --stream <url>       lofi stream URL
   --music-dir <path>   local music folder (default ~/Music/lofi)
   --local              start with local music instead of the stream
+  --spotify [uri]      use the Spotify desktop app (macOS); optional playlist/album
+                       URI or open.spotify.com link (default: lofi beats)
   --music-mode <m>     focus-only | always | manual (default focus-only)
   --volume <0-100>     music volume (default 60)
   --no-music           manual music mode (never auto-play)
@@ -97,6 +101,10 @@ export function parseArgs(argv) {
       case '--local':
         out.musicSource = 'local';
         break;
+      case '--spotify':
+        out.musicSource = 'spotify';
+        if (argv[i + 1] !== undefined && !argv[i + 1].startsWith('-')) out.spotifyUri = argv[++i];
+        break;
       case '--music-mode':
         out.musicMode = val();
         break;
@@ -135,7 +143,12 @@ export function readConfigFile(file = CONFIG_PATH) {
 export function validate(cfg) {
   if (!MUSIC_MODES.includes(cfg.musicMode)) throw new Error(`musicMode must be one of ${MUSIC_MODES.join(', ')}`);
   if (!AGENT_NOTIFY.includes(cfg.agentNotify)) throw new Error(`agentNotify must be one of ${AGENT_NOTIFY.join(', ')}`);
-  if (!['stream', 'local'].includes(cfg.musicSource)) throw new Error('musicSource must be stream or local');
+  if (!['stream', 'local', 'spotify'].includes(cfg.musicSource)) {
+    throw new Error('musicSource must be stream, local or spotify');
+  }
+  if (cfg.spotifyUri && !normalizeSpotifyUri(cfg.spotifyUri)) {
+    throw new Error(`spotifyUri must be a spotify: URI or open.spotify.com link: ${cfg.spotifyUri}`);
+  }
   for (const k of ['focusMin', 'shortMin', 'longMin']) {
     if (!(cfg[k] > 0)) throw new Error(`${k} must be > 0`);
   }

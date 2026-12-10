@@ -66,7 +66,7 @@ test('next skips track; switchSource restarts with other source', () => {
   p.next();
   assert.equal(calls.length, 2);
   assert.equal(calls[0].child.killed, true);
-  p.switchSource();
+  p.switchSource('stream');
   assert.equal(p.state().source, 'stream');
   assert.ok(calls.at(-1).args.includes('https://example.com/lofi'));
   p.stop();

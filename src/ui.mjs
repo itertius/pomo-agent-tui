@@ -204,8 +204,8 @@ function pomoLines(v, inner) {
 function lofiLines(v) {
   const m = v.music;
   const lines = [];
-  const name = m.track || (m.source === 'stream' ? 'lofi radio' : 'local folder');
-  lines.push([['♪ ', 'magenta'], [name, m.playing ? 'bold white' : 'gray']]);
+  const name = m.track || { stream: 'lofi radio', local: 'local folder', spotify: 'Spotify' }[m.source];
+  lines.push([[m.source === 'spotify' ? '● ' : '♪ ', m.source === 'spotify' ? 'green' : 'magenta'], [name, m.playing ? 'bold white' : 'gray']]);
   lines.push([
     m.playing ? ['▶ playing', 'green'] : ['■ stopped', 'gray'],
     [`  ${m.source}  vol ${m.volume}`, 'gray'],
@@ -320,7 +320,7 @@ export function render(v, cols, rows) {
     const pomoH = bodyH - lofiH;
     const left = [
       ...box('POMO', pomoLines(v, leftW - 4), leftW, pomoH, ps),
-      ...box('LOFI', lofiLines(v), leftW, lofiH, 'magenta'),
+      ...box('MUSIC', lofiLines(v), leftW, lofiH, 'magenta'),
     ];
     const sl = sessionLines(v, rightW - 4);
     const agentsH = Math.min(sl.length + 2, Math.max(4, Math.floor(bodyH * 0.45)));
@@ -342,7 +342,7 @@ export function render(v, cols, rows) {
     const feedH = rest - agentsH;
     out.push(
       ...box('POMO', pl, cols, pomoH, ps),
-      ...box('LOFI', ll, cols, lofiH, 'magenta'),
+      ...box('MUSIC', ll, cols, lofiH, 'magenta'),
       ...box(agentsTitle, sl, cols, agentsH, 'blue'),
       ...box('ACTIVITY', feedLines(v, feedH - 2), cols, feedH, 'gray'),
     );

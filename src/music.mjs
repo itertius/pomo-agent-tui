@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn as nodeSpawn } from 'node:child_process';
+import { createSpotify } from './spotify.mjs';
+
+export const SOURCES = ['stream', 'local', 'spotify'];
 
 const AUDIO_EXT = new Set(['.mp3', '.m4a', '.aac', '.wav', '.flac', '.ogg', '.opus']);
 
@@ -46,8 +49,8 @@ export function shuffle(arr, rand = Math.random) {
 
 /**
  * createPlayer(cfg, deps?)
- * cfg: { musicSource: 'stream'|'local', streamUrl, musicDir, volume }
- * deps: { spawn, which, listAudio } for tests.
+ * cfg: { musicSource: 'stream'|'local'|'spotify', streamUrl, musicDir, spotifyUri, volume }
+ * deps: { spawn, which, listAudio, spotify } for tests.
  */
 export function createPlayer(cfg, deps = {}) {
   const spawn = deps.spawn || nodeSpawn;
@@ -55,9 +58,11 @@ export function createPlayer(cfg, deps = {}) {
   const list = deps.listAudio || listAudio;
   const ffplay = find('ffplay');
   const afplay = find('afplay');
+  const spotify = deps.spotify || createSpotify();
+  const pollMs = deps.spotifyPollMs ?? 2000;
 
   const st = {
-    source: cfg.musicSource === 'local' ? 'local' : 'stream',
+    source: SOURCES.includes(cfg.musicSource) ? cfg.musicSource : 'stream',
     volume: Math.max(0, Math.min(100, cfg.volume ?? 60)),
     want: false, // user wants music playing
     child: null,
@@ -66,7 +71,52 @@ export function createPlayer(cfg, deps = {}) {
     queue: [],
     retry: 0,
     retryTimer: null,
+    sp: { running: false, state: 'stopped', track: '', artist: '', volume: null },
+    spStarted: false, // played spotifyUri once already (later plays resume)
+    spTimer: null,
   };
+
+  // ---------- spotify ----------
+  function spErr(err) {
+    const msg = String(err?.message || err);
+    st.message = /Not authori[sz]ed|-1743/.test(msg)
+      ? 'allow terminal to control Spotify (System Settings > Privacy > Automation)'
+      : /Can.t get application|-1728|-10814/.test(msg)
+        ? 'Spotify app not found'
+        : 'Spotify not responding';
+  }
+  function spPoll() {
+    spotify
+      .status()
+      .then((x) => {
+        st.sp = x;
+        if (st.message.startsWith('Spotify')) st.message = '';
+      })
+      .catch(() => {});
+  }
+  function spStartPolling() {
+    if (st.spTimer) return;
+    spPoll();
+    st.spTimer = setInterval(spPoll, pollMs);
+    st.spTimer.unref?.();
+  }
+  function spStopPolling() {
+    if (st.spTimer) clearInterval(st.spTimer);
+    st.spTimer = null;
+  }
+  function spPlay() {
+    st.message = '';
+    const uri = st.spStarted ? '' : cfg.spotifyUri;
+    st.spStarted = true;
+    spotify.play(uri).then(spPoll, (e) => {
+      spErr(e);
+      st.want = false;
+    });
+  }
+  function spPause() {
+    spotify.pause().then(spPoll, () => {});
+  }
+
 
   function clearRetry() {
     if (st.retryTimer) clearTimeout(st.retryTimer);
@@ -156,22 +206,25 @@ export function createPlayer(cfg, deps = {}) {
   function startPlayback() {
     clearRetry();
     killChild();
-    if (st.source === 'local') playLocal();
+    if (st.source === 'spotify') spPlay();
+    else if (st.source === 'local') playLocal();
     else playStream();
   }
 
   const player = {
     play() {
-      if (st.want && st.child) return;
+      if (st.want && (st.child || st.source === 'spotify')) return;
       st.want = true;
       st.retry = 0;
       startPlayback();
     },
     stop() {
+      const was = st.want;
       st.want = false;
       clearRetry();
       killChild();
       st.message = '';
+      if (was && st.source === 'spotify') spPause();
     },
     toggle() {
       if (st.want) player.stop();
@@ -179,19 +232,50 @@ export function createPlayer(cfg, deps = {}) {
     },
     next() {
       if (!st.want) return player.play();
+      if (st.source === 'spotify') {
+        spotify.next().then(spPoll, spErr);
+        return;
+      }
       startPlayback();
     },
-    switchSource() {
-      st.source = st.source === 'stream' ? 'local' : 'stream';
+    switchSource(to) {
+      const from = st.source;
+      st.source = to || SOURCES[(SOURCES.indexOf(from) + 1) % SOURCES.length];
+      if (from === 'spotify' && st.want) spPause();
+      if (st.source === 'spotify') spStartPolling();
+      else spStopPolling();
       st.queue = [];
       st.track = '';
+      st.message = '';
       if (st.want) startPlayback();
+    },
+    /** Change volume. `delta` mode is used by +/- keys so Spotify keeps its own level. */
+    nudgeVolume(delta) {
+      if (st.source === 'spotify') {
+        const cur = st.sp.volume ?? 50;
+        const v = Math.max(0, Math.min(100, cur + delta));
+        st.sp.volume = v;
+        spotify.setVolume(v).catch(spErr);
+        return;
+      }
+      player.setVolume(st.volume + delta);
     },
     setVolume(v) {
       st.volume = Math.max(0, Math.min(100, Math.round(v)));
       if (st.want && st.source === 'stream') startPlayback(); // local applies on next track
     },
     state() {
+      if (st.source === 'spotify') {
+        const sp = st.sp;
+        return {
+          source: 'spotify',
+          playing: st.want || sp.state === 'playing',
+          track: sp.track ? `${sp.track}${sp.artist ? ' — ' + sp.artist : ''}` : 'Spotify',
+          volume: sp.volume ?? '-',
+          message: st.message || (!sp.running && st.want ? 'starting Spotify…' : ''),
+          available: true,
+        };
+      }
       return {
         source: st.source,
         playing: st.want,
@@ -203,7 +287,9 @@ export function createPlayer(cfg, deps = {}) {
     },
     dispose() {
       player.stop();
+      spStopPolling();
     },
   };
+  if (st.source === 'spotify') spStartPolling();
   return player;
 }

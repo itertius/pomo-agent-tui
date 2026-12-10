@@ -170,9 +170,9 @@ const KEYS = {
   m: () => player.toggle(),
   n: () => player.next(),
   o: () => player.switchSource(),
-  '+': () => player.setVolume(player.state().volume + 10),
-  '=': () => player.setVolume(player.state().volume + 10),
-  '-': () => player.setVolume(player.state().volume - 10),
+  '+': () => player.nudgeVolume(10),
+  '=': () => player.nudgeVolume(10),
+  '-': () => player.nudgeVolume(-10),
   a: () => {
     musicMode = MUSIC_MODES[(MUSIC_MODES.indexOf(musicMode) + 1) % MUSIC_MODES.length];
     lastDesired = null;
